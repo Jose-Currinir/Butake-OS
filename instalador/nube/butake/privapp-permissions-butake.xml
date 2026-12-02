@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <privapp-permissions package="cl.butake.tv.inicio">
+        <permission name="android.permission.REAL_GET_TASKS"/>
+        <permission name="android.permission.PACKAGE_USAGE_STATS"/>
+        <permission name="android.permission.MEDIA_CONTENT_CONTROL"/>
+        <permission name="android.permission.WRITE_SECURE_SETTINGS"/>
+        <permission name="com.android.providers.tv.permission.ACCESS_ALL_EPG_DATA"/>
+        <permission name="android.permission.GET_ACCOUNTS_PRIVILEGED"/>
+        <permission name="android.permission.DUMP"/>
+    </privapp-permissions>
+    <!-- Lo que las listas de Google API 36 no cubren en este sistema (ro.control_privapp_permissions=enforce:
+         sin esto Android no termina de arrancar). Igual que en Butake OS anterior. -->
+    <privapp-permissions package="com.google.android.gms">
+        <permission name="android.permission.GET_ROLE_HOLDERS"/>
+        <permission name="android.permission.OBSERVE_ROLE_HOLDERS"/>
+    </privapp-permissions>
+    <privapp-permissions package="com.android.vending">
+        <deny-permission name="android.permission.HIDE_STATUS_BAR_NOTIFICATION"/>
+    </privapp-permissions>
+</permissions>

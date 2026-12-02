@@ -1,0 +1,17 @@
+service butake_diag_network /system/bin/sh /system/bin/butake-diag-red
+    disabled
+    oneshot
+    user root
+    group root inet
+    seclabel u:r:shell:s0
+
+on property:apexd.status=ready && property:ro.boot.live=true && property:ro.boot.butake_diag=1
+    start butake_diag_network
+    setprop service.adb.listen_addrs tcp:5555
+    start adbd
+
+on property:init.svc.zygote=running && property:ro.boot.live=true && property:ro.boot.butake_diag=1
+    start adbd
+
+on property:sys.boot_completed=1 && property:ro.boot.live=true && property:ro.boot.butake_diag=1
+    start adbd

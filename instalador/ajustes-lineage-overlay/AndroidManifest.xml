@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="cl.butake.lineagesettings.overlay" android:versionCode="1" android:versionName="1.0">
+    <!-- Butake OS: estadísticas de LineageOS apagadas de fábrica. -->
+    <overlay android:targetPackage="org.lineageos.lineagesettings" android:isStatic="true" android:priority="10"/>
+    <application android:hasCode="false" android:label="Butake OS · ajustes"/>
+</manifest>

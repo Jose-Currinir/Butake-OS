@@ -1,0 +1,35 @@
+title-text: ""
+desktop-color: "#f4f4f0"
+
++ image {
+  left = 0
+  top = 14%
+  width = 100%
+  height = 132
+  file = "marca.png"
+}
+
++ boot_menu {
+  left = 20%
+  top = 36%
+  width = 60%
+  height = 58%
+  item_font = "Unifont Regular 16"
+  item_color = "#3f443f"
+  selected_item_color = "#08432a"
+  item_height = 44
+  item_padding = 16
+  item_spacing = 4
+  selected_item_pixmap_style = "seleccion_*.png"
+}
+
++ label {
+  id = "__timeout__"
+  left = 0
+  top = 82%
+  width = 100%
+  align = "center"
+  font = "Unifont Regular 16"
+  text = "Inicio automático en %d s"
+  color = "#5c625c"
+}

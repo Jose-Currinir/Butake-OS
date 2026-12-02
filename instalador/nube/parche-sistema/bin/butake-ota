@@ -1,0 +1,119 @@
+#!/system/bin/sh
+# Butake OS: actualizaciones A/B sin pendrive ni SSH.
+#
+# Inicio (Butake Inicio) revisa una vez al día si hay versión nueva, descarga system.efs en su carpeta
+# (files/ota) verificando la firma del manifiesto y el SHA-256, y deja el archivo "listo". Este servicio (root) la
+# copia a la otra ranura, marca esa ranura como pendiente con dos intentos y avisa con "preparado". Cuando la
+# persona elige "Reiniciar", Inicio deja "reiniciar" y este servicio reinicia. Si la ranura nueva no arranca dos
+# veces, GRUB vuelve sola a la anterior; si arranca, "confirm" la deja como activa.
+#
+# Uso: butake-ota confirm | watch | stage
+set -u
+
+SLOTS=/boot/slots
+GRUBENV=/boot/grub/grubenv
+D=/data/user/0/cl.butake.tv.inicio/files/ota
+LOG=/data/misc/butake/ota.log
+
+nota() { echo "$(date '+%F %T') $*" >>"$LOG" 2>/dev/null; /system/bin/log -t butake-ota "$*" 2>/dev/null; }
+
+current_slot() {
+    for tok in $(cat /proc/cmdline); do
+        case "$tok" in BUTAKE_SLOT=*) echo "${tok#BUTAKE_SLOT=}"; return ;; esac
+    done
+    echo a
+}
+other_slot() { [ "$1" = a ] && echo b || echo a; }
+
+env_get() { grep -m1 "^$1=" "$GRUBENV" 2>/dev/null | cut -d= -f2-; }
+
+# Cambia claves del bloque de entorno de GRUB (1024 bytes exactos) conservando las demás (usb_siguiente,
+# disco_siguiente, disco_args…). Uso: env_set clave=valor [clave=valor…]
+env_set() {
+    tmp="$GRUBENV.tmp.$$"
+    {
+        echo "# GRUB Environment Block"
+        grep -v '^#' "$GRUBENV" 2>/dev/null | while IFS= read -r line; do
+            key=${line%%=*}
+            skip=0
+            for pair in "$@"; do [ "${pair%%=*}" = "$key" ] && skip=1; done
+            [ "$skip" = 0 ] && [ -n "$key" ] && echo "$line"
+        done
+        for pair in "$@"; do echo "$pair"; done
+    } >"$tmp"
+    len=$(wc -c <"$tmp")
+    [ "$len" -le 1024 ] || { rm -f "$tmp"; nota "grubenv excede 1024 bytes"; return 1; }
+    dd if=/dev/zero bs=1 count=$((1024 - len)) 2>/dev/null | tr '\0' '#' >>"$tmp"
+    sync
+    mv "$tmp" "$GRUBENV"
+    sync
+}
+
+json() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",}]*\)\"\{0,1\}.*/\1/p" "$1" | head -n 1; }
+
+cmd_confirm() {
+    cur=$(current_slot)
+    if [ "$(env_get pending_slot)" = "$cur" ]; then
+        env_set active_slot="$cur" pending_slot= boot_tries=0 boot_ok=1 last_failed_slot=
+        nota "ranura $cur arrancó bien: queda como activa"
+    elif [ -n "$(env_get last_failed_slot)" ]; then
+        nota "la ranura $(env_get last_failed_slot) no arrancó: se volvió a $cur"
+        # Inicio lo avisa una vez y descarta esa versión.
+        mkdir -p "$D" && echo "$(env_get last_failed_slot)" >"$D/fallo" && chmod 644 "$D/fallo"
+        env_set last_failed_slot=
+    fi
+}
+
+cmd_stage() {
+    m="$D/manifest.json"
+    [ -s "$m" ] && [ -s "$D/system.efs" ] || { nota "faltan archivos para preparar"; return 1; }
+    sum=$(json "$m" system_sha256)
+    got=$(sha256sum "$D/system.efs" | cut -d' ' -f1)
+    [ -n "$sum" ] && [ "$sum" = "$got" ] || { nota "SHA-256 no coincide: no se prepara"; rm -f "$D/listo"; return 1; }
+    cur=$(current_slot)
+    target=$(other_slot "$cur")
+    staging="$SLOTS/$target.staging"
+    rm -rf "$staging"
+    mkdir -p "$staging" || return 1
+    cp "$D/system.efs" "$staging/system.efs" || { rm -rf "$staging"; nota "sin espacio en /boot"; return 1; }
+    for f in kernel initrd.img recovery.img fstab.android; do
+        if [ -s "$D/$f" ]; then cp "$D/$f" "$staging/$f"; else cp "$SLOTS/$cur/$f" "$staging/$f" 2>/dev/null; fi
+    done
+    cat >"$staging/version.json" <<EOF
+{
+  "version": "$(json "$m" version)",
+  "version_code": $(json "$m" version_code),
+  "system_sha256": "$got"
+}
+EOF
+    sync
+    rm -rf "$SLOTS/$target"
+    mv "$staging" "$SLOTS/$target"
+    sync
+    env_set pending_slot="$target" boot_tries=2 boot_ok=0
+    rm -f "$D/system.efs" "$D/listo"
+    echo "$(json "$m" version)" >"$D/preparado"
+    chmod 644 "$D/preparado"
+    nota "versión $(json "$m" version) preparada en la ranura $target; se aplica al reiniciar"
+}
+
+cmd_watch() {
+    mkdir -p /data/misc/butake
+    while true; do
+        [ -f "$D/listo" ] && cmd_stage
+        if [ -f "$D/reiniciar" ]; then
+            rm -f "$D/reiniciar"
+            nota "reinicio pedido desde Inicio"
+            sync
+            reboot
+        fi
+        sleep 20
+    done
+}
+
+case "${1:-}" in
+    confirm) cmd_confirm ;;
+    watch) cmd_watch ;;
+    stage) cmd_stage ;;
+    *) echo "Uso: butake-ota confirm|watch|stage" >&2; exit 2 ;;
+esac

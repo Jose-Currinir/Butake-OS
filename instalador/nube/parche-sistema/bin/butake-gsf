@@ -1,0 +1,16 @@
+#!/system/bin/sh
+# Butake OS: GSF ID para la guía de Inicio antes de iniciar sesión.
+# Google pide registrar el GSF ID (google.com/android/uncertified) ANTES de agregar la cuenta; si la cuenta entra
+# antes, su servidor rechaza a Google Play (INVALID_SCOPE) y guarda ese rechazo. Pero Google Play Services solo
+# muestra el ID a las apps después de iniciar sesión. Lo guarda apenas el equipo se reporta a Google (checkin) en
+# Checkin.xml: este servicio lo lee de ahí y lo deja en debug.butake.gsf para Inicio. Solo lee; no cambia nada.
+f=/data/data/com.google.android.gms/shared_prefs/Checkin.xml
+for i in $(seq 1 720); do
+    id=$(sed -n 's/.*<string name="android_id">\([0-9]*\)<\/string>.*/\1/p' "$f" 2>/dev/null | head -n 1)
+    if [ -n "$id" ] && [ "$id" != 0 ]; then
+        [ "$(getprop debug.butake.gsf)" = "$id" ] || { setprop debug.butake.gsf "$id"; log -t butake-gsf "GSF ID listo para la guía"; }
+        exit 0
+    fi
+    sleep 5
+done
+log -t butake-gsf "Google Play Services no se reportó a Google en una hora (¿sin internet?)"

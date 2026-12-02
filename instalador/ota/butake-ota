@@ -1,0 +1,231 @@
+#!/system/bin/sh
+# Butake TV A/B OTA manager & boot confirmation tool
+# Manages /boot/grub/grubenv (1024-byte GRUB envblk) and /boot/slots/{a,b}
+set -eu
+
+BOOT_DIR=/boot
+SLOTS_DIR="$BOOT_DIR/slots"
+GRUBENV="$BOOT_DIR/grub/grubenv"
+STATE_DIR=/data/misc/butake
+STATUS_FILE="$STATE_DIR/status.env"
+OTA_CONF=/system/etc/butake/ota.conf
+
+read_current_slot() {
+    local slot=""
+    for tok in $(cat /proc/cmdline 2>/dev/null || true); do
+        case "$tok" in
+            BUTAKE_SLOT=*) slot=${tok#BUTAKE_SLOT=} ;;
+        esac
+    done
+    [ -n "$slot" ] || slot="a"
+    echo "$slot"
+}
+
+other_slot() {
+    if [ "$1" = "a" ]; then echo "b"; else echo "a"; fi
+}
+
+read_grubenv_val() {
+    local key="$1"
+    [ -r "$GRUBENV" ] || return 0
+    grep -m1 "^${key}=" "$GRUBENV" 2>/dev/null | cut -d= -f2- || true
+}
+
+write_grubenv() {
+    # Writes an exact 1024-byte GRUB2 environment block atomically
+    local active="$1" pending="$2" tries="$3" ok="$4" failed="$5"
+    local tmp="$GRUBENV.tmp.$$"
+    {
+        printf '# GRUB Environment Block\n'
+        printf 'active_slot=%s\n' "$active"
+        printf 'pending_slot=%s\n' "$pending"
+        printf 'boot_tries=%s\n' "$tries"
+        printf 'boot_ok=%s\n' "$ok"
+        printf 'last_failed_slot=%s\n' "$failed"
+    } >"$tmp"
+    local len pad
+    len=$(wc -c <"$tmp")
+    if [ "$len" -gt 1024 ]; then
+        rm -f "$tmp"
+        echo "ERROR: grubenv excede 1024 bytes" >&2
+        return 1
+    fi
+    pad=$((1024 - len))
+    if [ "$pad" -gt 0 ]; then
+        dd if=/dev/zero bs=1 count="$pad" 2>/dev/null | tr '\0' '#' >>"$tmp"
+    fi
+    sync
+    mv "$tmp" "$GRUBENV"
+    sync
+}
+
+read_gsf_id() {
+    # Android 16: el dato vive en Google Play Services; versiones antiguas lo guardaban en GSF.
+    local db
+    for db in /data/data/com.google.android.gms/databases/gservices.db \
+              /data/data/com.google.android.gsf/databases/gservices.db; do
+        if [ -r "$db" ] && command -v sqlite3 >/dev/null 2>&1; then
+            local id
+            id=$(sqlite3 "$db" "select value from main where name='android_id';" 2>/dev/null | head -n1)
+            if [ -n "$id" ]; then echo "$id"; return 0; fi
+        fi
+    done
+    true
+}
+
+read_json_field() {
+    local file="$1" key="$2"
+    [ -r "$file" ] || return 0
+    grep -m1 "\"$key\"" "$file" 2>/dev/null | sed -E 's/.*"'"$key"'"[[:space:]]*:[[:space:]]*"?([^",}]+)"?.*/\1/' || true
+}
+
+write_status() (
+    local cur active pending tries ok failed ver vcode gsf ota_url
+    cur=$(read_current_slot)
+    active=$(read_grubenv_val active_slot); [ -n "$active" ] || active="$cur"
+    pending=$(read_grubenv_val pending_slot)
+    tries=$(read_grubenv_val boot_tries); [ -n "$tries" ] || tries="0"
+    ok=$(read_grubenv_val boot_ok); [ -n "$ok" ] || ok="1"
+    failed=$(read_grubenv_val last_failed_slot)
+    ver=$(read_json_field "$SLOTS_DIR/$cur/version.json" version)
+    vcode=$(read_json_field "$SLOTS_DIR/$cur/version.json" version_code)
+    [ -n "$ver" ] || ver=$(read_json_field /system/etc/butake/version.json version)
+    [ -n "$vcode" ] || vcode=$(read_json_field /system/etc/butake/version.json version_code)
+    ota_url=""
+    [ -r "$OTA_CONF" ] && ota_url=$(grep -m1 '^OTA_URL=' "$OTA_CONF" 2>/dev/null | cut -d= -f2- || true)
+    [ -r "$STATE_DIR/ota.conf" ] && ota_url=$(grep -m1 '^OTA_URL=' "$STATE_DIR/ota.conf" 2>/dev/null | cut -d= -f2- || echo "$ota_url")
+    gsf=$(read_gsf_id)
+
+    mkdir -p "$STATE_DIR"
+    chmod 0755 "$STATE_DIR"
+    local tmp
+    tmp=$(mktemp "$STATUS_FILE.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    cat >"$tmp" <<EOF
+CURRENT_SLOT=$cur
+ACTIVE_SLOT=$active
+PENDING_SLOT=$pending
+BOOT_TRIES=$tries
+BOOT_OK=$ok
+LAST_FAILED_SLOT=$failed
+VERSION=${ver:-16.0-butake}
+VERSION_CODE=${vcode:-1}
+OTA_URL=$ota_url
+GSF_ID=$gsf
+EOF
+    chmod 0644 "$tmp"
+    cat "$tmp"
+    mv "$tmp" "$STATUS_FILE"
+)
+
+cmd_confirm() {
+    local cur active pending tries ok failed
+    cur=$(read_current_slot)
+    if [ -w "$GRUBENV" ] || [ -w "$BOOT_DIR/grub" ]; then
+        active=$(read_grubenv_val active_slot); [ -n "$active" ] || active="$cur"
+        pending=$(read_grubenv_val pending_slot)
+        tries=$(read_grubenv_val boot_tries); [ -n "$tries" ] || tries="0"
+        ok=$(read_grubenv_val boot_ok); [ -n "$ok" ] || ok="1"
+        failed=$(read_grubenv_val last_failed_slot)
+        if [ -n "$pending" ] && [ "$pending" = "$cur" ]; then
+            write_grubenv "$cur" "" "0" "1" ""
+            echo "butake-ota: promovida ranura $cur como activa"
+        elif [ "$ok" != "1" ]; then
+            write_grubenv "$active" "$pending" "$tries" "1" "$failed"
+        fi
+    fi
+    write_status >/dev/null
+}
+
+cmd_stage_dir() {
+    local src="$1"
+    local manifest="$src/manifest.json"
+    [ -r "$manifest" ] || { echo "ERROR: falta $manifest" >&2; return 1; }
+
+    local cur target staging
+    cur=$(read_current_slot)
+    target=$(other_slot "$cur")
+    staging="$SLOTS_DIR/${target}.staging"
+
+    local exp_sys exp_ker exp_ini ver vcode
+    exp_sys=$(read_json_field "$manifest" system_sha256)
+    exp_ker=$(read_json_field "$manifest" kernel_sha256)
+    exp_ini=$(read_json_field "$manifest" initrd_sha256)
+    ver=$(read_json_field "$manifest" version)
+    vcode=$(read_json_field "$manifest" version_code)
+    [ -n "$exp_sys" ] && [ -n "$exp_ker" ] && [ -n "$exp_ini" ] || { echo "ERROR: manifest incompleto" >&2; return 1; }
+
+    for f in system.efs kernel initrd.img; do
+        [ -s "$src/$f" ] || { echo "ERROR: falta $src/$f" >&2; return 1; }
+    done
+
+    local got_sys got_ker got_ini
+    got_sys=$(sha256sum "$src/system.efs" | awk '{print $1}')
+    got_ker=$(sha256sum "$src/kernel" | awk '{print $1}')
+    got_ini=$(sha256sum "$src/initrd.img" | awk '{print $1}')
+    [ "$got_sys" = "$exp_sys" ] || { echo "ERROR: SHA-256 inválido en system.efs" >&2; return 1; }
+    [ "$got_ker" = "$exp_ker" ] || { echo "ERROR: SHA-256 inválido en kernel" >&2; return 1; }
+    [ "$got_ini" = "$exp_ini" ] || { echo "ERROR: SHA-256 inválido en initrd.img" >&2; return 1; }
+
+    rm -rf "$staging"
+    mkdir -p "$staging"
+    cp "$src/system.efs" "$staging/system.efs"
+    cp "$src/kernel" "$staging/kernel"
+    cp "$src/initrd.img" "$staging/initrd.img"
+    if [ -s "$src/recovery.img" ]; then
+        cp "$src/recovery.img" "$staging/recovery.img"
+    elif [ -s "$SLOTS_DIR/$cur/recovery.img" ]; then
+        cp "$SLOTS_DIR/$cur/recovery.img" "$staging/recovery.img"
+    fi
+    cat >"$staging/fstab.android" <<'FSTAB'
+$FS/system.efs system erofs defaults defaults
+$FS/../../../data userdata
+$FS/../../../boot bootloader
+FSTAB
+    cat >"$staging/version.json" <<VER
+{
+  "version": "${ver:-16.0-butake}",
+  "version_code": ${vcode:-1},
+  "system_sha256": "$got_sys",
+  "kernel_sha256": "$got_ker",
+  "initrd_sha256": "$got_ini"
+}
+VER
+    sync
+    rm -rf "$SLOTS_DIR/$target"
+    mv "$staging" "$SLOTS_DIR/$target"
+    sync
+
+    local active failed
+    active=$(read_grubenv_val active_slot); [ -n "$active" ] || active="$cur"
+    failed=$(read_grubenv_val last_failed_slot)
+    write_grubenv "$active" "$target" "2" "0" "$failed"
+    write_status >/dev/null
+    echo "OK: versión ${ver:-?} preparada en ranura $target (reinicia para aplicar; rollback automático tras 2 fallos)"
+}
+
+cmd_rollback() {
+    local cur target
+    cur=$(read_current_slot)
+    target=$(other_slot "$cur")
+    [ -s "$SLOTS_DIR/$target/system.efs" ] || { echo "ERROR: ranura $target vacía" >&2; return 1; }
+    write_grubenv "$target" "" "0" "1" "$cur"
+    write_status >/dev/null
+    echo "OK: ranura $target activada como predeterminada (reinicia para volver)"
+}
+
+case "${1:-status}" in
+    status) write_status ;;
+    confirm) cmd_confirm ;;
+    stage-dir) [ $# -eq 2 ] || { echo "Uso: butake-ota stage-dir <dir>" >&2; exit 2; }; cmd_stage_dir "$2" ;;
+    rollback) cmd_rollback ;;
+    gsf-id) read_gsf_id ;;
+    gsf-watch)
+        # Tras iniciar sesión en Google aparece el GSF ID: se vigila hasta 1 hora y se publica en status.env.
+        i=0
+        while [ $i -lt 120 ]; do
+            if [ -n "$(read_gsf_id)" ]; then write_status >/dev/null; exit 0; fi
+            i=$((i + 1)); sleep 30
+        done ;;
+    *) echo "Uso: butake-ota {status|confirm|stage-dir <dir>|rollback|gsf-id|gsf-watch}" >&2; exit 2 ;;
+esac

@@ -1,0 +1,36 @@
+#!/system/bin/sh
+# Butake OS: red por cable durante el arranque, para que ADB responda aunque Android no termine de arrancar.
+# Basado en el diagnóstico de red de Butake OS. Al terminar el arranque se retira y la red queda en manos de Android.
+ip=/system/bin/ip
+regla() {
+    "$ip" -4 rule show | grep -Fq "to $1 lookup main" || "$ip" -4 rule add pref 11020 to "$1" lookup main
+}
+while [ "$(getprop sys.boot_completed)" != 1 ]; do
+    for ruta in /sys/class/net/eth* /sys/class/net/en*; do
+        [ -e "$ruta" ] || continue
+        iface=${ruta##*/}
+        # Algunos Realtek llegan sin MAC y no se pueden activar: MAC fija, local, derivada del equipo
+        if [ "$(cat "$ruta/address")" = 00:00:00:00:00:00 ] || ! "$ip" link set dev "$iface" up 2>/dev/null; then
+            base=$(cat /sys/class/dmi/id/product_uuid /sys/class/dmi/id/product_serial 2>/dev/null | md5sum | cut -c1-10)
+            "$ip" link set dev "$iface" address "02:${base:0:2}:${base:2:2}:${base:4:2}:${base:6:2}:${base:8:2}"
+            "$ip" link set dev "$iface" up || continue
+        fi
+        [ "$(cat "$ruta/carrier" 2>/dev/null)" = 1 ] || continue
+        # Dirección fija de respaldo para un cable directo al Mac si no hay DHCP
+        "$ip" -o -4 addr show dev "$iface" | grep -Fq '169.254.100.42/24' || "$ip" addr replace 169.254.100.42/24 dev "$iface"
+        regla 169.254.100.0/24
+        if ! "$ip" -o -4 addr show dev "$iface" scope global | grep -vq '169\.254\.100\.42/'; then
+            /system/bin/butake-busybox udhcpc -n -q -t 5 -T 3 -i "$iface" -s /system/bin/butake-dhcp
+        fi
+        "$ip" -4 route show table main dev "$iface" scope link | while read -r red resto; do
+            case "$red" in */*) regla "$red" ;; esac
+        done
+        break
+    done
+    sleep 5
+done
+# Android ya arrancó: se quitan la dirección de respaldo y las reglas, su red se encarga desde aquí
+for ruta in /sys/class/net/eth* /sys/class/net/en*; do
+    [ -e "$ruta" ] && "$ip" addr del 169.254.100.42/24 dev "${ruta##*/}" 2>/dev/null
+done
+while "$ip" -4 rule del pref 11020 2>/dev/null; do :; done

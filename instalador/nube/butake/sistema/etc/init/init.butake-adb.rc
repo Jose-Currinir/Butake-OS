@@ -1,0 +1,90 @@
+# Butake OS: ADB por red desde el inicio del arranque (puerto 5555), para poder revisar el equipo aunque Android
+# no termine de arrancar. ro.adb.secure=1: solo entra la llave del Mac de desarrollo (/adb_keys).
+on property:apexd.status=ready
+    setprop service.adb.listen_addrs tcp:5555
+    start adbd
+    start butake-red-temprana
+
+on property:sys.boot_completed=1
+    setprop service.adb.listen_addrs tcp:5555
+    start adbd
+
+# Red por cable mientras Android arranca (DHCP con busybox); se apaga sola al terminar el arranque.
+service butake-red-temprana /system/bin/sh /system/bin/butake-red-temprana
+    disabled
+    oneshot
+    user root
+    group root inet
+    seclabel u:r:shell:s0
+
+# Registro del arranque en /data/misc/butake (solo mientras arranca), para el modo diagnóstico del USB
+on post-fs-data
+    start butake-registro
+
+service butake-registro /system/bin/sh /system/bin/butake-registro
+    disabled
+    oneshot
+    user root
+    group root log readproc
+    seclabel u:r:shell:s0
+
+# Equipo configurado desde el primer arranque (Butake OS no tiene asistente de configuración)
+on property:sys.boot_completed=1
+    start butake-configurado
+
+service butake-configurado /system/bin/sh /system/bin/butake-configurado
+    disabled
+    oneshot
+    user shell
+    group shell
+    seclabel u:r:shell:s0
+
+# Pantalla automática (ver /system/bin/butake-pantalla): con HDMI el panel del notebook se marca desconectado y la TV
+# pasa a ser la principal; sin HDMI se vuelve a detectar el panel. Solo init puede escribir esto con SELinux activo.
+on property:debug.butake.pantalla=externa
+    write /sys/class/drm/card0-eDP-1/status off
+    write /sys/class/drm/card1-eDP-1/status off
+
+on property:debug.butake.pantalla=interna
+    write /sys/class/drm/card0-eDP-1/status detect
+    write /sys/class/drm/card1-eDP-1/status detect
+
+# GSF ID para la guía de Inicio sin cuenta iniciada (ver /system/bin/butake-gsf): se busca en cada arranque.
+on property:sys.boot_completed=1
+    start butake-gsf
+
+service butake-gsf /system/bin/sh /system/bin/butake-gsf
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:shell:s0
+
+# Luz del panel del notebook según la tapa (ver /system/bin/butake-pantalla): apagada con la tapa cerrada y sin HDMI.
+on property:debug.butake.panel=apagado
+    write /sys/class/backlight/intel_backlight/bl_power 4
+    write /sys/class/backlight/amdgpu_bl0/bl_power 4
+    write /sys/class/backlight/acpi_video0/bl_power 4
+
+on property:debug.butake.panel=encendido
+    write /sys/class/backlight/intel_backlight/bl_power 0
+    write /sys/class/backlight/amdgpu_bl0/bl_power 0
+    write /sys/class/backlight/acpi_video0/bl_power 0
+
+# Actualizaciones A/B (ver /system/bin/butake-ota): confirma la ranura que arrancó y prepara/aplica lo que baja Inicio.
+on property:sys.boot_completed=1
+    start butake-ota-confirm
+    start butake-ota
+
+service butake-ota-confirm /system/bin/sh /system/bin/butake-ota confirm
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:shell:s0
+
+service butake-ota /system/bin/sh /system/bin/butake-ota watch
+    disabled
+    user root
+    group root
+    seclabel u:r:shell:s0

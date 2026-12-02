@@ -1,0 +1,52 @@
+#!/system/bin/sh
+# Butake OS: pantalla automática.
+# - Con TV o monitor por HDMI/DisplayPort: el panel del notebook se marca como desconectado (lo hace init al ver
+#   debug.butake.pantalla=externa), así la TV pasa a ser la pantalla principal en su resolución y el equipo funciona
+#   con la tapa cerrada. La densidad deja el diseño en 960×540 puntos, el estándar de Android TV.
+# - Sin pantalla externa: se vuelve al panel del notebook (debug.butake.pantalla=interna) con densidad 180, que deja
+#   la interfaz a un tamaño cómodo en paneles de 1366×768 (la de fábrica, 227, se ve muy grande).
+# Tamaño a gusto: persist.butake.densidad_panel y persist.butake.densidad_tv (0 o vacío = automático).
+# Se revisa cada 3 segundos (conexión en caliente). Historial en logcat (etiqueta butake-pantalla).
+last=unset
+while true; do
+    mode=""
+    for c in /sys/class/drm/card*-HDMI-A-* /sys/class/drm/card*-DP-*; do
+        [ -r "$c/status" ] || continue
+        if [ "$(cat "$c/status")" = "connected" ]; then
+            mode=$(head -n 1 "$c/modes" 2>/dev/null)
+            [ -n "$mode" ] && break
+        fi
+    done
+    if [ "$mode" != "$last" ]; then
+        if [ -n "$mode" ]; then
+            w=${mode%%x*}
+            [ "$w" -gt 1920 ] && w=1920
+            setprop debug.butake.pantalla externa
+            sleep 2
+            wm size reset
+            d=$(getprop persist.butake.densidad_tv)
+            [ "${d:-0}" -gt 0 ] 2>/dev/null || d=$((w * 160 / 960))
+            wm density "$d"
+            log -t butake-pantalla "pantalla externa ${mode}: principal, densidad ${d}; panel del notebook apagado"
+        else
+            setprop debug.butake.pantalla interna
+            sleep 2
+            wm size reset
+            d=$(getprop persist.butake.densidad_panel)
+            [ "${d:-0}" -gt 0 ] 2>/dev/null || d=180
+            wm density "$d"
+            log -t butake-pantalla "sin pantalla externa: panel del notebook, densidad ${d}"
+        fi
+        last=$mode
+    fi
+    # Tapa cerrada sin pantalla externa: Butake sigue funcionando (música, Chromecast, control remoto), pero la luz
+    # del panel se apaga para no calentar ni gastar con la tapa cerrada. Al abrirla vuelve sola.
+    lid=$(cat /proc/acpi/button/lid/*/state 2>/dev/null | head -n 1)
+    case "$lid" in *closed*) cerrada=1 ;; *) cerrada=0 ;; esac
+    if [ -z "$mode" ] && [ "$cerrada" = 1 ]; then panel=apagado; else panel=encendido; fi
+    if [ "$panel" != "$(getprop debug.butake.panel)" ]; then
+        setprop debug.butake.panel "$panel"
+        log -t butake-pantalla "tapa ${lid##* }: luz del panel ${panel}"
+    fi
+    sleep 3
+done

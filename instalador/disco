@@ -1,0 +1,242 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+media=/cdrom
+minimum=$((16 * 1024 * 1024 * 1024))
+
+discos() {
+    local source parent disk type transport removable readonly bytes model
+    source=$(findmnt -n -o SOURCE --mountpoint "$media")
+    [[ -b $source ]] || return 1
+    parent=$(lsblk -ndo PKNAME "$source")
+    while read -r disk type removable readonly bytes model; do
+        transport=$(lsblk -dn -o TRAN "$disk")
+        # Only fixed disks. Exclude the source and disks with active mounts.
+        [[ $type == disk && $disk != "$source" && ${disk##*/} != "$parent" ]] || continue
+        [[ $transport != usb && $removable == 0 && $readonly == 0 && $bytes -ge $minimum ]] || continue
+        [[ -z $(lsblk -nr -o MOUNTPOINTS "$disk" | tr -d '[:space:]') ]] || continue
+        printf '%s\t%s  ·  %s GiB  ·  %s\n' "$disk" "${model:-Disco interno}" "$((bytes / 1024 / 1024 / 1024))" "${disk##*/}"
+    done < <(lsblk -b -d -n -p -o NAME,TYPE,RM,RO,SIZE,MODEL)
+}
+
+# Para decidir el modo automático: TODOS los discos internos, aunque estén montados. Si hay más de uno, el asistente
+# siempre pregunta (un disco montado no se puede borrar, pero tampoco debe cambiar la cuenta).
+internos() {
+    local disk type removable bytes transport
+    while read -r disk type removable bytes; do
+        transport=$(lsblk -dn -o TRAN "$disk")
+        [[ $type == disk && $transport != usb && $removable == 0 && $bytes -ge $minimum ]] && echo "$disk"
+    done < <(lsblk -b -d -n -p -o NAME,TYPE,RM,SIZE)
+}
+
+if [[ ${1:-} == listar ]]; then
+    discos
+    exit
+fi
+if [[ ${1:-} == internos ]]; then
+    internos | wc -l
+    exit
+fi
+
+[[ $# == 2 && $1 == instalar ]] || exit 2
+disk=$2
+exec 9>/run/butake-install.lock
+flock -n 9
+candidates=$(discos)
+cut -f1 <<<"$candidates" | grep -Fx -- "$disk" >/dev/null
+for file in kernel initrd.img system.efs ramdisk-recovery.img boot/grub/butake-theme.cfg; do
+    test -s "$media/$file"
+done
+
+firmware=bios
+if [[ -d /sys/firmware/efi ]]; then
+    case $(cat /sys/firmware/efi/fw_platform_size) in
+        64) firmware=x86_64-efi ;;
+        32) firmware=i386-efi ;;
+        *) exit 1 ;;
+    esac
+fi
+grub_target=$firmware
+[[ $firmware != bios ]] || grub_target=i386-pc
+test -r "/usr/lib/grub/$grub_target/modinfo.sh"
+
+work=$(mktemp -d /run/butake-tv.XXXXXX)
+trap 'umount "$work/boot/efi" 2>/dev/null || true; umount "$work" 2>/dev/null || true; rmdir "$work" 2>/dev/null || true' EXIT
+
+printf '12\tPreparando el disco\n'
+sgdisk --zap-all "$disk" >&2
+sgdisk -n 1:0:+2MiB -t 1:ef02 -n 2:0:+256MiB -t 2:ef00 -n 3:0:0 -t 3:8300 "$disk" >&2
+blockdev --rereadpt "$disk"
+udevadm settle
+prefix=$disk
+[[ $disk != *[0-9] ]] || prefix=${disk}p
+esp=${prefix}2
+root=${prefix}3
+for attempt in {1..20}; do
+    [[ -b $esp && -b $root ]] && break
+    sleep .25
+done
+mkfs.fat -F32 -n BUTAKE_EFI "$esp" >&2
+mkfs.ext4 -F -O verity -L BUTAKE_TV "$root" >&2
+mount "$root" "$work"
+mkdir -p "$work/boot/efi" "$work/boot/slots/a" "$work/boot/slots/b" "$work/data"
+mount "$esp" "$work/boot/efi"
+
+printf '30\tCopiando Butake OS (ranuras A/B)\n'
+slot_a="$work/boot/slots/a"
+slot_b="$work/boot/slots/b"
+cp "$media/"{kernel,initrd.img,system.efs} "$slot_a/"
+cp "$media/ramdisk-recovery.img" "$slot_a/recovery.img"
+truncate -s 10M "$work/boot/misc.img"
+
+cat >"$slot_a/fstab.android" <<'FSTAB'
+$FS/system.efs system erofs defaults defaults
+$FS/../../../data userdata
+$FS/../../../boot bootloader
+FSTAB
+
+sys_sha=$(sha256sum "$slot_a/system.efs" | awk '{print $1}')
+ker_sha=$(sha256sum "$slot_a/kernel" | awk '{print $1}')
+ini_sha=$(sha256sum "$slot_a/initrd.img" | awk '{print $1}')
+ver_name="16.0-butake"
+ver_code="1"
+if [[ -r "$media/butake-version.env" ]]; then
+    # shellcheck disable=SC1090
+    source "$media/butake-version.env"
+    ver_name=${BUTAKE_VERSION:-$ver_name}
+    ver_code=${BUTAKE_VERSION_CODE:-$ver_code}
+fi
+cat >"$slot_a/version.json" <<VER
+{
+  "version": "$ver_name",
+  "version_code": $ver_code,
+  "system_sha256": "$sys_sha",
+  "kernel_sha256": "$ker_sha",
+  "initrd_sha256": "$ini_sha"
+}
+VER
+
+# Pre-seed slot B via hardlinks (zero extra space; OTA stages into new files and swaps atomically)
+for f in kernel initrd.img system.efs recovery.img fstab.android version.json; do
+    ln "$slot_a/$f" "$slot_b/$f"
+done
+uuid=$(blkid -s UUID -o value "$root")
+
+printf '72\tConfigurando el arranque A/B con recuperación automática\n'
+if [[ $firmware == bios ]]; then
+    grub-install --target=i386-pc --boot-directory="$work/boot" "$disk" >&2
+else
+    grub-install --target="$firmware" --boot-directory="$work/boot" \
+        --efi-directory="$work/boot/efi" --bootloader-id=ButakeTV --no-nvram >&2
+    grub-install --target="$firmware" --boot-directory="$work/boot" \
+        --efi-directory="$work/boot/efi" --removable --no-nvram >&2
+    case "$firmware" in
+        x86_64-efi) loader='\EFI\ButakeTV\grubx64.efi' ;;
+        i386-efi) loader='\EFI\ButakeTV\grubia32.efi' ;;
+    esac
+    efibootmgr --create --disk "$disk" --part 2 --label 'Butake OS' --loader "$loader" >&2 || true
+    # El próximo arranque va al disco aunque el USB siga puesto (el instalador automático reinicia solo)
+    entrada=$(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} Butake OS.*/\1/p' | head -1)
+    [[ -z $entrada ]] || efibootmgr --bootnext "$entrada" >&2 || true
+fi
+
+theme="$work/boot/grub"
+mkdir -p "$theme/themes" "$theme/fonts"
+cp -R "$media/boot/grub/themes/butake" "$theme/themes/"
+cp "$media/boot/grub/fonts/unicode.pf2" "$theme/fonts/"
+cp "$media/boot/grub/butake-theme.cfg" "$theme/"
+
+# Initialize 1024-byte GRUB environment block for A/B slot state and automatic rollback
+grub-editenv "$theme/grubenv" create
+grub-editenv "$theme/grubenv" set \
+    usb_siguiente= \
+    disco_siguiente= \
+    disco_args= \
+    active_slot=a \
+    pending_slot= \
+    boot_tries=0 \
+    boot_ok=1 \
+    last_failed_slot=
+
+cat >"$theme/grub.cfg" <<GRUB
+search --no-floppy --fs-uuid --set=root $uuid
+set prefix=(\$root)/boot/grub
+set envfile=\$prefix/grubenv
+
+if [ -s "\$envfile" ]; then
+  load_env -f "\$envfile"
+fi
+if [ -z "\$active_slot" ]; then
+  set active_slot=a
+fi
+set boot_slot="\$active_slot"
+if [ -n "\$pending_slot" ]; then
+  if [ "\$boot_tries" = "2" ]; then
+    set boot_tries=1
+    save_env -f "\$envfile" boot_tries
+    set boot_slot="\$pending_slot"
+  elif [ "\$boot_tries" = "1" ]; then
+    set boot_tries=0
+    save_env -f "\$envfile" boot_tries
+    set boot_slot="\$pending_slot"
+  else
+    set last_failed_slot="\$pending_slot"
+    set pending_slot=""
+    save_env -f "\$envfile" pending_slot last_failed_slot
+    set boot_slot="\$active_slot"
+  fi
+fi
+if [ "\$boot_slot" = "a" ]; then
+  set alt_slot=b
+else
+  set alt_slot=a
+fi
+
+set default=0
+set timeout=3
+# Control remoto: disco_siguiente (normal, compatibles, permisivo, alternativa) elige la opción una sola vez;
+# disco_args agrega parámetros del kernel a todas las opciones (grub-editenv … set disco_args="…").
+# La pantalla la decide butake-pantalla en Android: con HDMI conectado la TV pasa a ser la principal y el panel del
+# notebook se apaga (funciona con la tapa cerrada); sin HDMI se usa el panel.
+# Se fija desde el Mac: grub-editenv /boot/grub/grubenv set disco_siguiente=permisivo
+if [ -n "\$disco_siguiente" ]; then
+  set default="\$disco_siguiente"
+  set disco_siguiente=
+  save_env -f "\$envfile" disco_siguiente
+fi
+source \$prefix/butake-theme.cfg
+
+menuentry "Iniciar Butake OS (ranura \$boot_slot)" --id normal {
+  linux /boot/slots/\$boot_slot/kernel root=/dev/ram0 ROOT=UUID=$uuid SRC=/boot/slots/\$boot_slot BUTAKE_SLOT=\$boot_slot console=ttyS0,115200 quiet loglevel=0 vt.global_cursor_default=0 SLEEP_STATE=none FFMPEG_CODEC2_DRM=1 \$disco_args
+  initrd /boot/slots/\$boot_slot/initrd.img
+}
+menuentry "Iniciar con gráficos compatibles (ranura \$boot_slot)" --id compatibles {
+  linux /boot/slots/\$boot_slot/kernel root=/dev/ram0 ROOT=UUID=$uuid SRC=/boot/slots/\$boot_slot BUTAKE_SLOT=\$boot_slot console=ttyS0,115200 quiet loglevel=0 SLEEP_STATE=none HWACCEL=0 \$disco_args
+  initrd /boot/slots/\$boot_slot/initrd.img
+}
+menuentry "Diagnóstico: SELinux permisivo (ranura \$boot_slot)" --id permisivo {
+  linux /boot/slots/\$boot_slot/kernel root=/dev/ram0 ROOT=UUID=$uuid SRC=/boot/slots/\$boot_slot BUTAKE_SLOT=\$boot_slot androidboot.selinux=permissive loglevel=4 \$disco_args
+  initrd /boot/slots/\$boot_slot/initrd.img
+}
+menuentry "Recuperación: ranura alternativa (\$alt_slot)" --id alternativa {
+  linux /boot/slots/\$alt_slot/kernel root=/dev/ram0 ROOT=UUID=$uuid SRC=/boot/slots/\$alt_slot BUTAKE_SLOT=\$alt_slot console=ttyS0,115200 quiet loglevel=0 SLEEP_STATE=none FFMPEG_CODEC2_DRM=1
+  initrd /boot/slots/\$alt_slot/initrd.img
+}
+GRUB
+grub-script-check "$theme/grub.cfg"
+
+printf '93\tVerificando los archivos\n'
+cmp "$media/system.efs" "$slot_a/system.efs"
+# Historial de la instalación en el disco (se borra cuando se quiera: rm -r /registros/…)
+registro="$work/registros/$(date +%F_%H%M)-instalacion"
+mkdir -p "$registro"
+cp /tmp/butake-instalacion.log /tmp/butake-remoto.log "$registro/" 2>/dev/null || true
+dmesg > "$registro/dmesg.txt" 2>&1 || true
+lsblk -o NAME,SIZE,LABEL,FSTYPE,MODEL > "$registro/discos.txt" 2>&1 || true
+cat /proc/cmdline > "$registro/cmdline.txt"
+sync -f "$work"
+touch "$work/butake-tv.installed"
+sync -f "$work"
+umount "$work/boot/efi"
+umount "$work"
+printf '100\tInstalación completada\n'

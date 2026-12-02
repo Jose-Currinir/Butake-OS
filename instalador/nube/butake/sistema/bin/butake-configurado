@@ -1,0 +1,12 @@
+#!/system/bin/sh
+# Butake OS no usa asistente de configuración: el equipo queda configurado desde el primer arranque.
+# Sin esto Android ignora la tecla Inicio (y la barra de Butake) y Google trata al equipo como no configurado.
+[ "$(settings get global device_provisioned)" = 1 ] || settings put global device_provisioned 1
+[ "$(settings get secure user_setup_complete)" = 1 ] || settings put secure user_setup_complete 1
+[ "$(settings get secure tv_user_setup_complete)" = 1 ] || settings put secure tv_user_setup_complete 1
+# Una vez, en el primer arranque: la pantalla se apaga tras 4 horas sin uso (como Google TV), no a los 15 minutos.
+# Después se respeta lo que el usuario elija en Ajustes.
+if [ "$(settings get secure butake_primer_arranque)" != 1 ]; then
+    settings put system screen_off_timeout 14400000
+    settings put secure butake_primer_arranque 1
+fi

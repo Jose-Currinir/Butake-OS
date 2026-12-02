@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'HELP'
+Uso: butake-tv [--tv SERIAL] <comando>
+
+  dispositivos                   Lista dispositivos detectados y su estado
+  vincular IP:PUERTO              Vincula por Wi-Fi. ADB pide el código en la terminal
+  conectar IP:PUERTO              Conecta al puerto de depuración de la TV
+  estado                          Muestra el dispositivo y el estado del arranque
+  foto IMAGEN [IMAGEN ...]        Copia fotos a Imágenes > Butake-TV
+  instalar ARCHIVO.apk            Instala o actualiza una app conservando sus datos
+
+Usa --tv o BUTAKE_TV_SERIAL para seleccionar la TV si hay varios dispositivos.
+HELP
+}
+
+fail() { printf 'Butake TV: %s\n' "$*" >&2; exit 1; }
+if [[ $# == 0 || ${1:-} == --help || ${1:-} == -h ]]; then usage; exit 0; fi
+
+serial=${BUTAKE_TV_SERIAL:-}
+if [[ $1 == --tv ]]; then
+    [[ $# -ge 3 && -n $2 ]] || fail 'Usa --tv SERIAL COMANDO.'
+    serial=$2
+    shift 2
+fi
+action=$1
+shift
+adb_bin=${BUTAKE_ADB:-}
+if [[ -z $adb_bin ]]; then
+    adb_bin=$(command -v adb || true)
+    [[ -n $adb_bin ]] || adb_bin="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}/platform-tools/adb"
+fi
+[[ -x $adb_bin ]] || fail 'ADB no está disponible. Instala Android SDK Platform-Tools o indica su ruta con BUTAKE_ADB.'
+# Prevent ADB's inherited default from overriding this tool's target selection.
+unset ANDROID_SERIAL
+
+case "$action" in
+    dispositivos)
+        [[ $# == 0 ]] || fail 'Uso: dispositivos'
+        exec "$adb_bin" devices -l
+        ;;
+    vincular|conectar)
+        [[ $# == 1 && $1 =~ ^([[:alnum:]._-]+|\[[0-9a-fA-F:]+\]):[0-9]{1,5}$ ]] ||
+            fail "Uso: $action IP:PUERTO"
+        if [[ $action == vincular ]]; then
+            exec "$adb_bin" pair "$1"
+        fi
+        "$adb_bin" connect "$1"
+        [[ $("$adb_bin" -s "$1" get-state 2>/dev/null) == device ]] ||
+            fail 'La TV aún no está autorizada o conectada. Revisa el puerto de depuración.'
+        exit 0
+        ;;
+    estado) [[ $# == 0 ]] || fail 'Uso: estado' ;;
+    foto) [[ $# -gt 0 ]] || fail 'Uso: foto IMAGEN [IMAGEN ...]' ;;
+    instalar) [[ $# == 1 ]] || fail 'Uso: instalar ARCHIVO.apk' ;;
+    *) fail 'Comando desconocido. Usa --help.' ;;
+esac
+
+if [[ -z $serial ]]; then
+    devices=$("$adb_bin" devices)
+    count=$(printf '%s\n' "$devices" | awk '$2 == "device" {n++} END {print n+0}')
+    [[ $count == 1 ]] || fail 'Se necesita una TV autorizada. Usa dispositivos y selecciona con --tv SERIAL.'
+    serial=$(printf '%s\n' "$devices" | awk '$2 == "device" {print $1}')
+fi
+[[ $("$adb_bin" -s "$serial" get-state 2>/dev/null) == device ]] ||
+    fail "Dispositivo no conectado o sin autorizar: $serial"
+device() { "$adb_bin" -s "$serial" "$@"; }
+absolute() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$PWD" "$1" ;;
+    esac
+}
+case "$action" in
+    estado)
+        printf 'Dispositivo: %s\n' "$serial"
+        printf 'Modelo: '; device shell getprop ro.product.model
+        printf 'Android: '; device shell getprop ro.build.version.release
+        boot=$(device shell getprop sys.boot_completed | tr -d '\r')
+        if [[ $boot == 1 ]]; then printf 'Arranque: completado\n'; else printf 'Arranque: en curso\n'; fi
+        ;;
+    instalar)
+        apk=$(absolute "$1")
+        [[ -s $apk && -f $apk && $apk == *.[aA][pP][kK] ]] || fail 'Selecciona un APK local válido.'
+        device install -r "$apk"
+        ;;
+    foto)
+        # Validate all inputs before transferring any.
+        for photo in "$@"; do
+            [[ -s $photo && -f $photo ]] || fail "No se puede leer la foto: $photo"
+            case "${photo##*.}" in
+                [jJ][pP][gG]|[jJ][pP][eE][gG]|[pP][nN][gG]|[wW][eE][bB][pP]|[hH][eE][iI][cC]|[hH][eE][iI][fF]) ;;
+                *) fail "Formato de foto no admitido: $photo" ;;
+            esac
+        done
+        folder=/sdcard/Pictures/Butake-TV
+        device shell mkdir -p "$folder"
+        for photo in "$@"; do
+            ext=$(printf '%s' "${photo##*.}" | tr '[:upper:]' '[:lower:]')
+            name=${photo##*/}
+            stem=$(printf '%s' "${name%.*}" | LC_ALL=C tr -cs 'A-Za-z0-9_-' '_' | cut -c1-60)
+            token=$(uuidgen | tr '[:upper:]' '[:lower:]')
+            remote="$folder/${stem:-foto}-$token.$ext"
+            device push "$(absolute "$photo")" "$remote"
+            if ! device shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$remote" >/dev/null; then
+                printf 'Foto copiada. Ábrela en Imágenes > Butake-TV.\n' >&2
+            fi
+            printf '%s\n' "$remote"
+        done
+        ;;
+esac

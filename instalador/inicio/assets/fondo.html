@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Fondo para Butake OS</title>
+<style>
+  :root { --bg:#111315; --card:#1d2024; --text:#f4f5f6; --muted:#a7adb4; --accent:#2a8c86; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: max(20px, env(safe-area-inset-top)) 16px 32px; }
+  h1 { font-size: 24px; margin: 4px 0 6px; }
+  p { color: var(--muted); margin: 0 0 16px; }
+  .stage { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 16px; overflow: hidden;
+    background: var(--card); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .stage img { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; pointer-events: none; }
+  .stage .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted);
+    text-align: center; padding: 20px; }
+  .tv { position: absolute; inset: 0; border: 2px solid rgba(255,255,255,.85); border-radius: 16px;
+    pointer-events: none; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+  .grid::before, .grid::after { content: ""; position: absolute; pointer-events: none; border: 0 solid rgba(255,255,255,.28); }
+  .grid::before { left: 33.33%; right: 33.33%; top: 0; bottom: 0; border-left-width: 1px; border-right-width: 1px; }
+  .grid::after { top: 33.33%; bottom: 33.33%; left: 0; right: 0; border-top-width: 1px; border-bottom-width: 1px; }
+  .zoom { display: flex; align-items: center; gap: 12px; margin: 14px 2px 4px; color: var(--muted); }
+  .zoom input { flex: 1; accent-color: #fff; }
+  button, label.button { display: block; width: 100%; border: 0; border-radius: 14px; padding: 15px 18px;
+    font: 600 17px/1.2 inherit; font-family: inherit; text-align: center; cursor: pointer; margin-top: 12px; }
+  .primary { background: #fff; color: #111; }
+  .secondary { background: #2a2e33; color: var(--text); }
+  button:disabled { opacity: .45; }
+  input[type=file] { display: none; }
+  .status { min-height: 22px; margin-top: 14px; text-align: center; color: var(--muted); }
+  .status.ok { color: #7fd6a8; } .status.error { color: #ff8f8f; }
+  .hint { font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Fondo para tu TV</h1>
+  <p>Elige una foto y encuádrala: lo que queda dentro del marco es lo que se verá en la TV.</p>
+
+  <div class="stage grid" id="stage">
+    <div class="empty" id="empty">Toca «Elegir foto» para empezar</div>
+    <img id="photo" alt="">
+    <div class="tv"></div>
+  </div>
+  <div class="zoom" id="zoomRow" hidden>
+    <span aria-hidden="true">−</span>
+    <input type="range" id="zoom" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
+    <span aria-hidden="true">+</span>
+  </div>
+  <p class="hint" id="hint" hidden>Arrastra con un dedo para mover y pellizca para acercar.</p>
+
+  <label class="button secondary" for="file" id="pick">Elegir foto</label>
+  <input type="file" id="file" accept="image/*">
+  <button class="primary" id="send" disabled>Poner en la TV</button>
+  <div class="status" id="status" role="status"></div>
+</main>
+<script>
+(() => {
+  const stage = document.getElementById('stage'), img = document.getElementById('photo');
+  const zoom = document.getElementById('zoom'), send = document.getElementById('send');
+  const status = document.getElementById('status'), pick = document.getElementById('pick');
+  let natural = { w: 0, h: 0 }, view = { scale: 1, x: 0, y: 0 }, base = 1, source = null;
+
+  const box = () => stage.getBoundingClientRect();
+  function clamp() {
+    const b = box(), s = base * view.scale, w = natural.w * s, h = natural.h * s;
+    view.x = Math.min(0, Math.max(b.width - w, view.x));
+    view.y = Math.min(0, Math.max(b.height - h, view.y));
+  }
+  function draw() {
+    clamp();
+    const s = base * view.scale;
+    img.style.transform = `translate(${view.x}px, ${view.y}px) scale(${s})`;
+  }
+  function zoomAt(next, cx, cy) {
+    const old = base * view.scale;
+    view.scale = Math.max(1, Math.min(4, next));
+    const now = base * view.scale;
+    view.x = cx - (cx - view.x) * now / old;
+    view.y = cy - (cy - view.y) * now / old;
+    zoom.value = view.scale;
+    draw();
+  }
+
+  document.getElementById('file').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    status.textContent = ''; status.className = 'status';
+    try {
+      // createImageBitmap respeta la orientación de la foto (EXIF); en iPhone las HEIC llegan como JPEG.
+      source = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
+    } catch (e) {
+      status.textContent = 'No se pudo abrir esa foto. Prueba con otra.'; status.className = 'status error';
+      return;
+    }
+    natural = { w: source.width, h: source.height };
+    const canvas = document.createElement('canvas');
+    canvas.width = natural.w; canvas.height = natural.h;
+    canvas.getContext('2d').drawImage(source, 0, 0);
+    img.src = canvas.toDataURL('image/jpeg', 0.85);
+    img.width = natural.w; img.height = natural.h;
+    const b = box();
+    base = Math.max(b.width / natural.w, b.height / natural.h);   // cubre el marco completo
+    view = { scale: 1, x: (b.width - natural.w * base) / 2, y: (b.height - natural.h * base) / 2 };
+    zoom.value = 1;
+    draw();
+    document.getElementById('empty').hidden = true;
+    document.getElementById('zoomRow').hidden = false;
+    document.getElementById('hint').hidden = false;
+    pick.textContent = 'Elegir otra foto';
+    send.disabled = false;
+  });
+
+  zoom.addEventListener('input', () => { const b = box(); zoomAt(parseFloat(zoom.value), b.width / 2, b.height / 2); });
+
+  // Arrastrar y pellizcar (Pointer Events: iPhone, Android y mouse).
+  const pointers = new Map();
+  let last = null;
+  stage.addEventListener('pointerdown', (e) => { if (!source) return; stage.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); last = null; });
+  stage.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const b = box();
+    if (pointers.size === 1) {
+      view.x += e.clientX - prev.x; view.y += e.clientY - prev.y; draw();
+    } else if (pointers.size === 2) {
+      const [p1, p2] = [...pointers.values()];
+      const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+      const cx = (p1.x + p2.x) / 2 - b.left, cy = (p1.y + p2.y) / 2 - b.top;
+      if (last) zoomAt(view.scale * dist / last, cx, cy);
+      last = dist;
+    }
+  });
+  const up = (e) => { pointers.delete(e.pointerId); last = null; };
+  stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  stage.addEventListener('wheel', (e) => { if (!source) return; e.preventDefault(); const b = box();
+    zoomAt(view.scale * (e.deltaY < 0 ? 1.08 : 1 / 1.08), e.clientX - b.left, e.clientY - b.top); }, { passive: false });
+  window.addEventListener('resize', () => { if (!source) return; const b = box();
+    const old = base; base = Math.max(b.width / natural.w, b.height / natural.h);
+    view.x *= base / old; view.y *= base / old; draw(); });
+
+  send.addEventListener('click', async () => {
+    if (!source) return;
+    const b = box(), s = base * view.scale;
+    // Encuadre en fracciones de la foto: la TV lo recorta en alta resolución.
+    const rect = { x: -view.x / s / natural.w, y: -view.y / s / natural.h,
+      w: b.width / s / natural.w, h: b.height / s / natural.h };
+    // Se envía la foto completa (hasta 3000 px de lado) para poder volver a encuadrar en la TV.
+    const limit = 3000, k = Math.min(1, limit / Math.max(natural.w, natural.h));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(natural.w * k); canvas.height = Math.round(natural.h * k);
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    send.disabled = true; status.className = 'status'; status.textContent = 'Enviando a la TV…';
+    canvas.toBlob(async (blob) => {
+      try {
+        const q = Object.entries(rect).map(([key, v]) => key + '=' + v.toFixed(5)).join('&');
+        const res = await fetch('/f/%TOKEN%/foto?' + q, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || 'La TV no aceptó la foto');
+        status.textContent = '¡Listo! Mira la TV.'; status.className = 'status ok';
+      } catch (e) {
+        status.textContent = (e.message || 'No se pudo enviar') + '. Revisa que el panel siga abierto en la TV.';
+        status.className = 'status error';
+      } finally { send.disabled = false; }
+    }, 'image/jpeg', 0.9);
+  });
+})();
+</script>
+</body>
+</html>

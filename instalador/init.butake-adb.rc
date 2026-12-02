@@ -1,0 +1,6 @@
+# Butake OS: depuración por red siempre activa (puerto 5555), arrancando desde el disco o desde el USB.
+# Seguridad: ro.adb.secure=1 y /adb_keys solo contiene la llave ADB del Mac de desarrollo;
+# cualquier otro equipo es rechazado. Para quitarlo, se saca este archivo de la imagen.
+on property:sys.boot_completed=1
+    setprop service.adb.listen_addrs tcp:5555
+    start adbd

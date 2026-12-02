@@ -1,0 +1,10 @@
+# Butake OS: puente HomeKit (Apple TV Remote del iPhone). Mandos Butake lo activa por el socket butake.remote.setup.
+on property:sys.boot_completed=1
+    start butake-remote
+
+service butake-remote /system/bin/butake-remote
+    class late_start
+    user shell
+    group shell inet net_raw input
+    seclabel u:r:shell:s0
+    disabled

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Butake: estos kernels traen KernelSU y linux-surface como carpetas normales, pero su .gitmodules
+     los declara como submódulos y repo falla al iniciarlos. Se sincronizan sin submódulos. -->
+<manifest>
+  <remove-project name="kerNel_common" path="kernel/x86/common" />
+  <remove-project name="kernel_cOmmon" path="kernel/x86/surface" />
+  <remove-project name="kernel-zenith" path="kernel/x86/zenith" />
+  <project path="kernel/x86/common" name="kerNel_common" remote="ag-github" revision="hm/crimson" />
+  <project path="kernel/x86/surface" name="kernel_cOmmon" remote="ag-github" revision="hm/crimson-surface" />
+  <project path="kernel/x86/zenith" name="kernel-zenith" remote="ag-github" revision="6.18" />
+  <!-- El manifiesto de los-tv-x86 usa CellBroadcastService de AOSP, pero el CellBroadcastReceiver de LineageOS 23.2
+       necesita las constantes de métricas que solo trae el fork de LineageOS. -->
+  <remove-project name="platform/packages/modules/CellBroadcastService" />
+  <project path="packages/modules/CellBroadcastService" name="LineageOS/android_packages_modules_CellBroadcastService" remote="github" revision="lineage-23.2" />
+</manifest>

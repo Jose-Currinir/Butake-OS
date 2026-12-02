@@ -1,0 +1,23 @@
+on post-fs-data
+    mkdir /data/misc/butake 0755 root system
+
+on property:sys.boot_completed=1
+    start butake-ota-confirm
+    start butake-gsf
+
+service butake-ota-confirm /system/bin/sh /system/bin/butake-ota confirm
+    class late_start
+    user root
+    group root
+    seclabel u:r:init:s0
+    oneshot
+    disabled
+
+# GSF ID para registrar el dispositivo en Google (aparece tras iniciar sesión).
+service butake-gsf /system/bin/sh /system/bin/butake-ota gsf-watch
+    class late_start
+    user root
+    group root
+    seclabel u:r:init:s0
+    oneshot
+    disabled

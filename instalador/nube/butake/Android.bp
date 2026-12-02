@@ -1,0 +1,114 @@
+// Butake OS: apps prefirmadas. Las de Google vienen de la imagen oficial Android TV API 36 x86_64
+// (x86_64-36_r04.zip, SHA-1 76ce3bce72a6834949ec880de38c3890f9b5fa11); las de Butake, con su propia llave.
+
+android_app_import {
+    name: "ButakeInicio",
+    apk: "ButakeInicio.apk",
+    presigned: true,
+    preprocessed: true,
+    privileged: true,
+    product_specific: true,
+    dex_preopt: { enabled: false },
+    // Butake Inicio es la única pantalla de inicio. Fuera también lo de teléfono/tablet que no sirve en una TV.
+    overrides: [
+        "Catapult", "Launcher3QuickStep", "LineageSetupWizard", "LatinIME",
+        "Aperture", "ApertureLensLauncher", "Glimpse", "Dialer", "messaging",
+        "Recorder", "Etar", "DeskClock", "Updater",
+    ],
+}
+
+android_app_import {
+    name: "ButakeRemote",
+    apk: "ButakeRemote.apk",
+    presigned: true,
+    preprocessed: true,
+    product_specific: true,
+    dex_preopt: { enabled: false },
+}
+
+android_app_import {
+    name: "PrebuiltGmsCorePano",
+    apk: "google/PrebuiltGmsCorePano.apk",
+    presigned: true,
+    preprocessed: true,
+    privileged: true,
+    product_specific: true,
+    dex_preopt: { enabled: false },
+}
+
+android_app_import {
+    name: "GoogleServicesFramework",
+    apk: "google/GoogleServicesFramework.apk",
+    presigned: true,
+    preprocessed: true,
+    privileged: true,
+    system_ext_specific: true,
+    dex_preopt: { enabled: false },
+}
+
+android_app_import {
+    name: "Tubesky",
+    apk: "google/Tubesky.apk",
+    presigned: true,
+    preprocessed: true,
+    privileged: true,
+    product_specific: true,
+    dex_preopt: { enabled: false },
+}
+
+android_app_import {
+    name: "ConfigUpdater",
+    apk: "google/ConfigUpdater.apk",
+    presigned: true,
+    preprocessed: true,
+    privileged: true,
+    product_specific: true,
+    dex_preopt: { enabled: false },
+}
+
+android_app_import {
+    name: "AtvRemoteService",
+    apk: "AtvRemoteService-5.2.apk", // 5.2 sin código nativo (la 6.6 de API 36 trae solo ARM32 y Android la descarta)
+    presigned: true,
+    preprocessed: true,
+    privileged: true,
+    product_specific: true,
+    dex_preopt: { enabled: false },
+}
+
+android_app_import {
+    name: "AndroidMediaShell",
+    apk: "google/AndroidMediaShell.apk",
+    presigned: true,
+    preprocessed: true,
+    privileged: true,
+    product_specific: true,
+    dex_preopt: { enabled: false },
+}
+
+android_app_import {
+    name: "GoogleTTS",
+    apk: "google/GoogleTTS.apk",
+    presigned: true,
+    preprocessed: true,
+    product_specific: true,
+    dex_preopt: { enabled: false },
+}
+
+android_app_import {
+    name: "LatinIMEGoogleTvPrebuilt",
+    apk: "google/LatinIMEGoogleTvPrebuilt.apk",
+    presigned: true,
+    preprocessed: true,
+    product_specific: true,
+    dex_preopt: { enabled: false },
+}
+
+android_app_import {
+    name: "GoogleExtShared",
+    apk: "google/GoogleExtShared.apk",
+    presigned: true,
+    preprocessed: true,
+    dex_preopt: { enabled: false },
+    overrides: ["ExtShared"],
+}

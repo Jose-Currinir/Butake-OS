@@ -1,0 +1,18 @@
+# Compilaciones, imágenes y descargas (se generan; algunas llevan software de Google que no se redistribuye)
+.build/
+*.iso
+*.efs
+*.img
+*.zip
+*.sha256
+.DS_Store
+
+# Software de Google: no se puede redistribuir. Se obtiene aparte (ver README).
+instalador/nube/butake/AtvRemoteService*.apk
+instalador/nube/parche-sistema/product/priv-app/AtvRemoteService/
+
+# Binarios que se compilan desde este repositorio
+instalador/nube/butake/butake-remote
+
+# Datos de la cuenta AWS y configuración local
+instalador/nube/cuenta.local

@@ -1,0 +1,13 @@
+#!/system/bin/sh
+# Butake OS: guarda el registro de Android y del kernel durante el arranque en /data/misc/butake (máximo ~20 MB),
+# para revisar con el modo diagnóstico del USB si el sistema no termina de arrancar. Se detiene al terminar el arranque.
+d=/data/misc/butake
+mkdir -p $d
+for f in arranque.log kernel.log; do [ -f $d/$f ] && mv $d/$f $d/$f.anterior; done
+logcat -b all -v threadtime -f $d/arranque.log -r 4096 -n 4 &
+l=$!
+cat /proc/kmsg > $d/kernel.log &
+k=$!
+while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 5; done
+sleep 60
+kill $l $k

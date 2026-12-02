@@ -1,0 +1,4 @@
+<resources>
+    <string name="dock_label">Barra de Butake para el mouse</string>
+    <string name="dock_description">Muestra Atrás, Inicio, Apps abiertas y Centro de control al llevar el puntero al borde inferior de la pantalla. No lee el contenido de las apps.</string>
+</resources>

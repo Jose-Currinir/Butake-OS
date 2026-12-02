@@ -1,0 +1,10 @@
+# Butake OS: resolución automática según la pantalla conectada (ver /system/bin/butake-pantalla).
+on property:sys.boot_completed=1
+    start butake-pantalla
+
+service butake-pantalla /system/bin/sh /system/bin/butake-pantalla
+    class late_start
+    user shell
+    group shell graphics
+    seclabel u:r:shell:s0
+    disabled

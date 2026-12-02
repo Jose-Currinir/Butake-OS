@@ -1,0 +1,6 @@
+# Archivos que firmar.sh quita de la imagen (rutas dentro de target-files)
+# Una TV no tiene pantalla multitáctil: con esto Play Store la ve como TV pura (igual que Butake OS anterior)
+SYSTEM/vendor/etc/permissions/android.hardware.touchscreen.multitouch.distinct.xml
+SYSTEM/vendor/etc/permissions/android.hardware.touchscreen.multitouch.jazzhand.xml
+# Sin lector de huella: con esta función declarada system_server busca el HAL virtual cada segundo (registro lleno)
+SYSTEM/vendor/etc/permissions/android.hardware.fingerprint.xml

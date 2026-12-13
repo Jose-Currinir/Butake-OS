@@ -39,15 +39,19 @@ service butake-configurado /system/bin/sh /system/bin/butake-configurado
     group shell
     seclabel u:r:shell:s0
 
-# Pantalla automática (ver /system/bin/butake-pantalla): con HDMI el panel del notebook se marca desconectado y la TV
-# pasa a ser la principal; sin HDMI se vuelve a detectar el panel. Solo init puede escribir esto con SELinux activo.
-on property:debug.butake.pantalla=externa
-    write /sys/class/drm/card0-eDP-1/status off
-    write /sys/class/drm/card1-eDP-1/status off
+# Pantalla automática (ver /system/bin/butake-pantalla): butake-pantalla pide el modo y butake-ota (root) anota en
+# grubenv si GRUB arranca el kernel con video=eDP-1:d (panel apagado, TV principal) y reinicia el equipo. Nada se
+# cambia en caliente: SurfaceFlinger se bloquea si pierde la pantalla principal y reiniciar solo la interfaz deja a
+# system_server en bucle.
+on property:debug.butake.pantalla_pedida=*
+    start butake-pantalla-cambio
 
-on property:debug.butake.pantalla=interna
-    write /sys/class/drm/card0-eDP-1/status detect
-    write /sys/class/drm/card1-eDP-1/status detect
+service butake-pantalla-cambio /system/bin/sh /system/bin/butake-ota pantalla
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:shell:s0
 
 # GSF ID para la guía de Inicio sin cuenta iniciada (ver /system/bin/butake-gsf): se busca en cada arranque.
 on property:sys.boot_completed=1
@@ -70,6 +74,17 @@ on property:debug.butake.panel=encendido
     write /sys/class/backlight/intel_backlight/bl_power 0
     write /sys/class/backlight/amdgpu_bl0/bl_power 0
     write /sys/class/backlight/acpi_video0/bl_power 0
+
+# Apps preinstaladas (ver /system/bin/butake-apps): se instalan una vez, como apps normales, al terminar el arranque.
+on property:sys.boot_completed=1
+    start butake-apps
+
+service butake-apps /system/bin/sh /system/bin/butake-apps
+    disabled
+    oneshot
+    user shell
+    group shell
+    seclabel u:r:shell:s0
 
 # Actualizaciones A/B (ver /system/bin/butake-ota): confirma la ranura que arrancó y prepara/aplica lo que baja Inicio.
 on property:sys.boot_completed=1

@@ -115,6 +115,12 @@ with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED,
             nuevas = []
             for ruta in sorted(parche):
                 sistema = "system/" + ruta[len("SYSTEM/"):]
+                # Carpetas nuevas (p. ej. etc/butake-apps/<paquete>): root 755; sin ellas build_image no arma system.img
+                carpeta = os.path.dirname(sistema)
+                while carpeta != "system" and carpeta not in existentes:
+                    existentes.add(carpeta)
+                    nuevas.append("%s 0 0 755 capabilities=0x0" % carpeta)
+                    carpeta = os.path.dirname(carpeta)
                 if sistema not in existentes:
                     binario = sistema.startswith("system/bin/")
                     nuevas.append("%s 0 %s %s capabilities=0x0" % (sistema, 2000 if binario else 0, 755 if binario else 644))
@@ -132,6 +138,11 @@ with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED,
             data = re.sub(rb"^ro\.product\.first_api_level=10000$", b"ro.product.first_api_level=36", data, flags=re.M)
             if data != antes:
                 print("Versión final (user, API 36) en", info.filename)
+        if info.filename == "SYSTEM/build.prop" and b"persist.sys.disable_rescue=" not in data:
+            # Sin RescueParty (como las GSI de AOSP): tras un bloqueo, CrashRecovery desactivaba apps del sistema
+            # (la de Bluetooth) y el servicio Bluetooth dejaba a system_server en bucle (prueba en QEMU, 2026-12-03).
+            data = data.rstrip(b"\n") + b"\n\n# Butake OS\npersist.sys.disable_rescue=true\n"
+            print("RescueParty desactivado en", info.filename)
         if info.filename.endswith("mac_permissions.xml"):
             # SELinux asigna el perfil de cada app según el certificado que figura aquí. sign_target_files no los
             # reemplaza en esta base (quedan los de prueba de AOSP), y entonces las apps del sistema no reciben su

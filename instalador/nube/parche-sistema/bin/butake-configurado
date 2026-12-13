@@ -4,6 +4,12 @@
 [ "$(settings get global device_provisioned)" = 1 ] || settings put global device_provisioned 1
 [ "$(settings get secure user_setup_complete)" = 1 ] || settings put secure user_setup_complete 1
 [ "$(settings get secure tv_user_setup_complete)" = 1 ] || settings put secure tv_user_setup_complete 1
+# Pantalla a 60 Hz fijos (en cada arranque). El panel del HP ofrece 60,003 y 40 Hz: al cambiar de modo (p. ej. un video
+# a 24/30 fps) i915 y SurfaceFlinger dan tirones y pueden bloquearse (LineageOS-TV-x86/x86_64_tv#17). El rango va de 59
+# a 61 Hz, no 60,0 exacto: con 60,0 ningún modo calza y SurfaceFlinger se cierra (HP, 2026-12-03).
+[ "$(settings get system min_refresh_rate)" = 59.0 ] || settings put system min_refresh_rate 59.0
+[ "$(settings get system peak_refresh_rate)" = 61.0 ] || settings put system peak_refresh_rate 61.0
+[ "$(settings get secure match_content_frame_rate)" = 0 ] || settings put secure match_content_frame_rate 0
 # Una vez, en el primer arranque: la pantalla se apaga tras 4 horas sin uso (como Google TV), no a los 15 minutos.
 # Después se respeta lo que el usuario elija en Ajustes.
 if [ "$(settings get secure butake_primer_arranque)" != 1 ]; then

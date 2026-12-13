@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="cl.butake.tv.inicio" android:versionCode="23" android:versionName="3.8">
+    package="cl.butake.tv.inicio" android:versionCode="24" android:versionName="3.9">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.REORDER_TASKS"/>

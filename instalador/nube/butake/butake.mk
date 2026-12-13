@@ -32,6 +32,17 @@ PRODUCT_COPY_FILES += \
     $(B)/google/system/etc/permissions/privapp-permissions-google.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp-permissions-google.xml
 
 # Hora de fábrica: Santiago. El idioma (es-CL) se fija con PRODUCT_LOCALES al final del producto (compilar.sh).
+# thermald corre sin su configuración (vendor/etc/thermal-daemon no existe): se copia la de su proyecto, como en
+# LineageOS-TV-x86. Ayuda a que el i5 de portátil no baje de rendimiento a tirones.
+PRODUCT_COPY_FILES += \
+    $(foreach f,thermal-conf.xml thermal-cpu-cdev-order.xml,$(if $(wildcard external/thermal_daemon/data/$(f)),external/thermal_daemon/data/$(f):$(TARGET_COPY_OUT_VENDOR)/etc/thermal-daemon/$(f)))
+
+# Traductor ARM: apps que lanzan procesos ARM con app_process fuera de Zygote (el parche ya está en art de los-tv-x86)
+PRODUCT_SYSTEM_PROPERTIES += persist.native.bridge.outside_of_zygote=true
+# Sin RescueParty, como las GSI de AOSP: tras un bloqueo desactivaba apps del sistema (Bluetooth) y dejaba a
+# system_server en bucle. (firmar.sh también lo agrega al build.prop.)
+PRODUCT_SYSTEM_PROPERTIES += persist.sys.disable_rescue=true
+
 PRODUCT_PRODUCT_PROPERTIES += \
     persist.sys.timezone=America/Santiago \
     ro.butake.version=16.0-butake-2026.12

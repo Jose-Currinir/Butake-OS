@@ -101,6 +101,19 @@ cmd_watch() {
     mkdir -p /data/misc/butake
     while true; do
         [ -f "$D/listo" ] && cmd_stage
+        if [ -f "$D/pantalla" ]; then
+            pedido=$(head -n 1 "$D/pantalla" | tr -d '[:space:]')
+            rm -f "$D/pantalla"
+            nota "Inicio pide pantalla: $pedido"
+            # La elección desde Inicio manda sobre la automática: con «panel», butake-pantalla no vuelve sola a la TV.
+            case "$pedido" in
+                panel) env_set pantalla_manual=interna && cmd_pantalla interna ;;
+                tv)
+                    c=$(conector_tv)
+                    if [ -z "$c" ]; then nota "Inicio pide TV pero no hay ninguna conectada: no se cambia"
+                    else env_set pantalla_manual= && cmd_pantalla "externa:$c"; fi ;;
+            esac
+        fi
         if [ -f "$D/reiniciar" ]; then
             rm -f "$D/reiniciar"
             nota "reinicio pedido desde Inicio"
@@ -111,9 +124,46 @@ cmd_watch() {
     done
 }
 
+# Pantalla principal. Modo TV: GRUB arranca el kernel con el panel apagado (video=eDP-1:d), el conector de la TV forzado
+# a encendido (video=<conector>:e) y sin sondeo de conexión (drm_kms_helper.poll=0): apagar la TV o cambiarla de entrada
+# no hace perder la pantalla a Android (LineageOS-TV-x86 #6), y el audio va por el módulo que sabe enrutar a HDMI
+# (AUDIO_PRIMARY=x86_celadon, #5). Modo panel: sin esos parámetros. Cambiarla en caliente bloquea SurfaceFlinger y
+# reiniciar solo la interfaz deja a system_server en bucle: se reinicia el equipo completo.
+# Si ya se pidió este modo y el arranque no lo trajo, no se reinicia otra vez (evita un bucle de reinicios).
+# Conector donde hay una pantalla externa conectada (HDMI o DisplayPort), si hay.
+conector_tv() {
+    for c in /sys/class/drm/card*-HDMI-A-* /sys/class/drm/card*-DP-*; do
+        [ "$(cat "$c/status" 2>/dev/null)" = connected ] && { basename "$c" | sed 's/^card[0-9]*-//'; return; }
+    done
+}
+modo_actual() { grep -q 'video=eDP-1:d' /proc/cmdline && echo externa || echo interna; }
+
+cmd_pantalla() {
+    pedido=$1                       # externa:<conector> | interna
+    modo=${pedido%%:*}
+    conector=${pedido#*:}
+    case "$modo" in externa|interna) ;; *) echo "Uso: butake-ota pantalla externa:<conector>|interna" >&2; return 2 ;; esac
+    [ "$modo" = externa ] && case "$conector" in HDMI-A-[0-9]|DP-[0-9]) ;; *) conector=HDMI-A-1 ;; esac
+    [ "$(modo_actual)" = "$modo" ] && return 0
+    if [ "$(env_get pantalla_pedida)" = "$modo" ]; then
+        nota "pantalla $modo ya se pidió y el arranque no la aplicó: no se reinicia otra vez"
+        return 1
+    fi
+    args=""
+    for t in $(env_get disco_args); do
+        case "$t" in video=eDP-1:*|video=HDMI-A-*|video=DP-*|drm_kms_helper.poll=*|AUDIO_PRIMARY=*) ;; *) args="$args $t" ;; esac
+    done
+    [ "$modo" = externa ] && args="$args video=eDP-1:d video=$conector:e drm_kms_helper.poll=0 AUDIO_PRIMARY=x86_celadon"
+    env_set disco_args="${args# }" pantalla_pedida="$modo" || return 1
+    nota "pantalla $modo${conector:+ ($conector)}: disco_args='${args# }'; reiniciando"
+    sync
+    reboot
+}
+
 case "${1:-}" in
     confirm) cmd_confirm ;;
     watch) cmd_watch ;;
     stage) cmd_stage ;;
-    *) echo "Uso: butake-ota confirm|watch|stage" >&2; exit 2 ;;
+    pantalla) cmd_pantalla "${2:-$(getprop debug.butake.pantalla_pedida)}" ;;
+    *) echo "Uso: butake-ota confirm|watch|stage|pantalla [externa:<conector>|interna]" >&2; exit 2 ;;
 esac

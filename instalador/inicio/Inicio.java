@@ -2656,6 +2656,11 @@ public final class Inicio extends Activity {
         String pending = status.getOrDefault("PENDING_SLOT", "");
         statusRow(panel, "Sistema instalado", running.equals(active) && pending.isEmpty() ? "Ranura " + running
             : "Ranura " + running + " (al reiniciar: " + (pending.isEmpty() ? active : pending.toUpperCase(java.util.Locale.ROOT)) + ")");
+        // Pantalla: TV (HDMI) o panel del notebook. Cambiarla reinicia el equipo (lo hace butake-ota, que es root).
+        boolean onTv = "externa".equals(Setup.systemProperty("debug.butake.pantalla"));
+        LinearLayout screen = statusRow(panel, "Pantalla", onTv ? "TV por HDMI" : "Pantalla del notebook");
+        makeActionable(screen, onTv ? "Usar la pantalla del notebook (reinicia)" : "Usar la TV conectada por HDMI (reinicia)",
+            () -> changeScreen(!onTv));
         LinearLayout updates = statusRow(panel, "Actualizaciones", updateStatus());
         if (updater != null && !updater.prepared().isEmpty()) {
             makeActionable(updates, "Reiniciar e instalar la actualización", this::restartForUpdate);
@@ -3420,6 +3425,20 @@ public final class Inicio extends Activity {
         long last = updater.lastCheck();
         return last == 0 ? "Aún no se ha revisado" : "Al día · revisado " + android.text.format.DateUtils
             .getRelativeTimeSpanString(last, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS);
+    }
+
+    /** Pide a butake-ota cambiar la pantalla principal; el equipo se reinicia en unos segundos. */
+    private void changeScreen(boolean toTv) {
+        File dir = new File(getFilesDir(), "ota");
+        dir.mkdirs();
+        try (FileOutputStream out = new FileOutputStream(new File(dir, "pantalla"))) {
+            out.write((toTv ? "tv" : "panel").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            dir.setExecutable(true, false);
+            notifyUser(toTv ? "Cambiando a la TV: el equipo se reinicia en unos segundos (necesita la TV conectada)."
+                : "Cambiando a la pantalla del notebook: el equipo se reinicia en unos segundos.");
+        } catch (IOException failed) {
+            notifyUser("No se pudo cambiar de pantalla.");
+        }
     }
 
     private void restartForUpdate() {

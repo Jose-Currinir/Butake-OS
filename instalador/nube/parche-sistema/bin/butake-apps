@@ -1,0 +1,45 @@
+#!/system/bin/sh
+# Butake OS: apps preinstaladas (Spotify, YouTube, Netflix…). Se instalan como apps normales al terminar el arranque,
+# no como apps del sistema: Play las puede actualizar y el usuario las puede desinstalar.
+#
+# Origen: /system/etc/butake-apps/<paquete>/*.apkx (APK base y partes, sin firmar de nuevo: se guardan como .apkx
+# para que la firma de la imagen no los toque). Cada paquete se instala una sola vez: queda anotado en
+# Settings.Secure butake_apps_instaladas y, si el usuario lo desinstala, no vuelve.
+# Historial en logcat (etiqueta butake-apps).
+dir=/system/etc/butake-apps
+[ -d "$dir" ] || exit 0
+sleep 20 # que Android termine de levantar sus servicios
+
+hechas=$(settings get secure butake_apps_instaladas)
+[ "$hechas" = null ] && hechas=""
+
+for app in "$dir"/*/; do
+    pkg=$(basename "$app")
+    case " $hechas " in *" $pkg "*) continue ;; esac
+    if [ -n "$(pm path "$pkg" 2>/dev/null)" ]; then
+        log -t butake-apps "$pkg ya estaba instalada"
+    else
+        sid=$(pm install-create -i com.android.vending --install-reason 0 | grep -o '\[[0-9]*\]' | tr -d '[]')
+        if [ -z "$sid" ]; then
+            log -t butake-apps "$pkg: no se pudo crear la sesión de instalación"
+            continue
+        fi
+        ok=1
+        for f in "$app"*.apkx; do
+            n=$(basename "$f" .apkx).apk
+            pm install-write -S "$(stat -c %s "$f")" "$sid" "$n" "$f" >/dev/null || { ok=0; break; }
+        done
+        if [ "$ok" = 1 ]; then
+            r=$(pm install-commit "$sid" 2>&1)
+        else
+            pm install-abandon "$sid" >/dev/null 2>&1
+            r="no se pudo copiar"
+        fi
+        case "$r" in
+            *Success*) log -t butake-apps "$pkg instalada" ;;
+            *) log -t butake-apps "$pkg falló: $r"; continue ;; # se reintenta en el próximo arranque
+        esac
+    fi
+    hechas="$hechas $pkg"
+    settings put secure butake_apps_instaladas "${hechas# }"
+done

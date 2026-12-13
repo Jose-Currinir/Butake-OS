@@ -196,8 +196,8 @@ set default=0
 set timeout=3
 # Control remoto: disco_siguiente (normal, compatibles, permisivo, alternativa) elige la opción una sola vez;
 # disco_args agrega parámetros del kernel a todas las opciones (grub-editenv … set disco_args="…").
-# La pantalla la decide butake-pantalla en Android: con HDMI conectado la TV pasa a ser la principal y el panel del
-# notebook se apaga (funciona con la tapa cerrada); sin HDMI se usa el panel.
+# La pantalla la decide butake-pantalla en Android: con HDMI conectado pide reiniciar con disco_args=video=eDP-1:d
+# (la TV es la principal y el panel del notebook no existe: funciona con la tapa cerrada); sin HDMI se usa el panel.
 # Se fija desde el Mac: grub-editenv /boot/grub/grubenv set disco_siguiente=permisivo
 if [ -n "\$disco_siguiente" ]; then
   set default="\$disco_siguiente"
